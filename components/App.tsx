@@ -1,125 +1,109 @@
 'use client';
-import { useEffect, useState } from 'react';
-import '@fontsource/barlow/latin-400.css';
-import '@fontsource/barlow/latin-600.css';
-import '@fontsource/barlow-condensed/latin-600.css';
-import '@fontsource/barlow-condensed/latin-700.css';
-import { About, Note, Skip, useView, calm } from './shared';
-import Radar from './bits/Radar';
-import RubberSegment from './bits/RubberSegment';
-import StatusMark from './bits/StatusMark';
-import ElectricBorder from './bits/ElectricBorder';
-import MagicRings from './bits/MagicRings';
-import ClickSpark from './bits/ClickSpark';
-import Counter from './bits/Counter';
-import './bloodlink.css';
-import { message as template } from '../lib/request';
-import type { Donor } from '../lib/donors';
+import { useState } from 'react';
+import '@fontsource-variable/instrument-sans';
+import '@fontsource-variable/newsreader';
+import { App, Shell, Tools } from './shell';
+import { Samples, Empty, useCopy, download } from './extras';
+import { supabase } from './auth';
+import LatticeLoader from './bits/LatticeLoader';
+import ElasticSlider from './bits/ElasticSlider';
+import CountUp from './bits/CountUp';
+import { SAMPLES } from './samples';
+import { fromCsv } from './csv';
+import './app.css';
 
-// Red cell compatibility: recipient -> donor types that can give
-const CAN: Record<string, string[]> = { 'O-': ['O-'], 'O+': ['O+', 'O-'], 'A-': ['A-', 'O-'], 'A+': ['A+', 'A-', 'O+', 'O-'], 'B-': ['B-', 'O-'], 'B+': ['B+', 'B-', 'O+', 'O-'], 'AB-': ['AB-', 'A-', 'B-', 'O-'], 'AB+': ['AB+', 'AB-', 'A+', 'A-', 'B+', 'B-', 'O+', 'O-'] };
-const RINGS = [5, 10, 15];
-type Status = 'running' | 'done' | 'failed';
+type Theme = { name: string; quotes: string[]; impact: number; effort: number };
+type Data = { text: string; themes: Theme[]; briefs: Record<string, string>; scored: boolean };
 
-export default function App({ donors: DONORS }: { donors: Donor[] }) {
-  const [request, setRequest] = useState('');
-  const [reading, setReading] = useState(false);
-  const [draft, setDraft] = useState<{ type: string; text: string } | null>(null);
-  const [note, setNote] = useState('');
-  const [view, setView] = useView(['Dispatch', 'Drives', 'What changes']);
-  const [type, setType] = useState('B+');
-  const [units, setUnits] = useState(2);
-  const [wave, setWave] = useState(0);
-  const [asked, setAsked] = useState<Record<string, Status>>({});
-  const match = DONORS.filter(d => CAN[type].includes(d.type) && !d.resting);
-  const inRing = (w: number) => match.filter(d => d.km <= RINGS[w] && !asked[d.name]).sort((a, b) => a.km - b.km).slice(0, 4);
-  const next = inRing(Math.min(wave, 2));
-  const confirmed = DONORS.filter(d => asked[d.name] === 'done').length;
-  const waiting = Object.values(asked).includes('running');
-  const covered = confirmed >= units;
-  const reset = () => { setWave(0); setAsked({}); };
+const shell: Shell<Data> = {
+  id: 'groundswell', name: 'Groundswell', color: '#5b34b5', soft: '#f2eefb', aurora: '#ffb5a0',
+  promise: 'Hear what many customers are saying. Decide what to build first.', steps: ['Paste feedback', 'Score the themes', 'Share the roadmap'],
+  tabs: ['Feedback', 'Opportunity map', 'Roadmap'],
+  tour: [{ tab: 'Feedback', title: 'Paste what customers said', text: 'Reviews, tickets or interview notes, one comment on each line, or try a sample.' },
+    { tab: 'Opportunity map', title: 'Score the themes', text: 'Each circle is a theme. Adjust its impact and effort.' },
+    { tab: 'Roadmap', title: 'Get your roadmap', text: 'Themes are ordered into Now, Next and Later. Write a brief for any of them.' },
+    { tab: '', title: 'Need this again?', text: 'Press the question mark at any time to replay the tour.' }],
+  initial: { text: '', themes: [], briefs: {}, scored: false },
+  checklist: d => [['Add feedback', d.themes.length > 0], ['Adjust a score', d.scored], ['Write a brief', Object.keys(d.briefs).length > 0]],
+};
+const score = (t: Theme) => Math.round(t.quotes.length * t.impact / t.effort * 10) / 10;
+const reqs = (t: Theme) => t.quotes.map(q => `Fix this for customers: ${q}`).join('\n');
 
-  // simulated replies arrive one by one
-  useEffect(() => {
-    const d = DONORS.find(x => asked[x.name] === 'running');
-    if (!d) return;
-    const t = setTimeout(() => setAsked(a => ({ ...a, [d.name]: d.yes ? 'done' : 'failed' })), 900);
-    return () => clearTimeout(t);
-  }, [asked]);
+export default function Root(p: { url: string; dbKey: string }) {
+  return <App s={shell} {...p}>{t => <Screens {...t} {...p} />}</App>;
+}
 
-  const send = () => {
-    setAsked(a => ({ ...a, ...Object.fromEntries(next.map(d => [d.name, 'running' as Status])) }));
-    setWave(w => w + 1);
-  };
-  const read = async () => {
-    if (!request.trim()) return;
-    setReading(true); setNote('');
+function Screens({ tab, go, data, update, log, api, url, dbKey }: Tools<Data> & { url: string; dbKey: string }) {
+  const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+  const [sel, setSel] = useState(0); const [doc, setDoc] = useState(''); const [writing, setWriting] = useState('');
+  const [link, setLink] = useState('');
+  const [copied, copy] = useCopy();
+  const { themes, text } = data;
+  const total = themes.reduce((a, t) => a + t.quotes.length, 0);
+  const ranked = [...themes].sort((a, b) => score(b) - score(a));
+  const cur = themes[Math.min(sel, themes.length - 1)];
+  const chosen = themes.find(t => t.name === doc);
+  const set = (p: Partial<Theme>) => update(d => ({ ...d, scored: true, themes: d.themes.map(t => t.name === cur.name ? { ...t, ...p } : t) }));
+  const group = async () => {
+    const lines = text.split(/\n+/).map(x => x.trim().slice(0, 300)).filter(Boolean);
+    if (total + lines.length > 400) return setNote('A board holds up to 400 comments. Clear the board to start again.');
+    const comments = lines.slice(0, 150);
+    setBusy(true); setNote('');
     try {
-      const res = await fetch('/api/intake', { method: 'POST', body: JSON.stringify({ text: request }) });
-      if (!res.ok) throw new Error();
-      const r = await res.json();
-      if (r.type) { setType(r.type); setDraft({ type: r.type, text: r.message }); }
-      if (r.units) setUnits(Math.min(3, r.units));
-      setNote(!r.type ? (r.clash ? 'The request mentions more than one blood type. Confirm with the ward and choose below.' : 'No blood type found. Choose it below.')
-        : `${r.mode === 'ai' ? `Read by ${r.model}` : 'Read without AI'}. Check type and units before sending.${r.units > 3 ? ' This console handles 3 units at a time.' : ''}`);
-    } catch { setNote('The request could not be read. Choose type and units below.'); }
-    setReading(false);
+      const r = await api<{ themes: { name: string; items: number[]; impact: number; effort: number }[]; mode: string; model?: string }>('/api/themes', { comments, existing: themes.map(t => t.name) });
+      update(d => {
+        const next = d.themes.map(t => ({ ...t, quotes: [...t.quotes] }));
+        r.themes.forEach(g => { const old = next.find(t => t.name === g.name); const quotes = g.items.map(i => comments[i]); if (old) old.quotes.push(...quotes); else next.push({ name: g.name, quotes, impact: g.impact, effort: g.effort }); });
+        return { ...d, themes: next, text: lines.slice(150).join('\n') };
+      });
+      setNote((r.mode === 'ai' ? `Grouped by ${r.model}. The scores are suggestions for you to adjust.` : 'AI is unavailable right now, so comments were grouped by keyword.') + (lines.length > 150 ? ' The first 150 comments were grouped; run again for the rest.' : ''));
+      log('Grouped feedback'); setSel(0); go('Opportunity map');
+    } catch (e) { setNote((e as Error).message); }
+    setBusy(false);
   };
-  const ring = RINGS[Math.min(Math.max(wave - 1, 0), 2)];
+  const write = async (t: Theme) => {
+    setDoc(t.name); setLink('');
+    if (data.briefs[t.name]) return;
+    setWriting(t.name); setNote('');
+    try {
+      const r = await api<{ markdown: string }>('/api/brief', { name: t.name, quotes: t.quotes.slice(0, 30), count: t.quotes.length, impact: t.impact, effort: t.effort });
+      update(d => ({ ...d, briefs: { ...d.briefs, [t.name]: r.markdown } })); log('Wrote a brief');
+    } catch (e) { setNote((e as Error).message); setDoc(''); }
+    setWriting('');
+  };
+  const share = async () => {
+    const snapshot = { themes: ranked.map(t => ({ name: t.name, count: t.quotes.length, score: score(t) })) };
+    const { data: row, error } = await supabase(url, dbKey).from('pf_shares').insert({ data: snapshot }).select('id').single();
+    if (error) return setNote('The share link was not created. Try again.');
+    const l = `${location.origin}/share/${row.id}`; setLink(l); copy('link', l); log('Shared a roadmap');
+  };
+  const slider = (label: string, k: 'impact' | 'effort') => <div key={label + cur.name}><p><b>{label}: {cur[k]} of 5</b></p><div className="slider"><ElasticSlider thumb leftIcon={null} rightIcon={null} className="wide" startingValue={1} maxValue={5} value={cur[k]} isStepped stepSize={1} valuePosition="none" onChange={(v: number) => { if (Math.round(v) !== cur[k]) set({ [k]: Math.round(v) }); }} trackColor="#e6e0f4" rangeColor="#5b34b5" /></div></div>;
+  const status = note && <p className="sub" role="status">{note}</p>;
 
-  const seg = { size: 'sm' as const, trackColor: '#eef0f3', thumbColor: '#b0102a', textColor: '#23262f', activeTextColor: '#ffffff' };
+  if (tab === 'Feedback') return <><h1 className="page">Bring in the feedback</h1><p className="sub">Reviews, support tickets or interview notes, one comment on each line.</p>
+    <div className="stack intake"><textarea rows={11} value={text} maxLength={60000} onChange={e => update(d => ({ ...d, text: e.target.value }))} placeholder="Paste comments here" aria-label="Customer feedback" />
+      <div className="row"><button className="primary" disabled={busy || !text.trim()} onClick={group}>Find themes</button>{busy && <LatticeLoader status="working" label="Grouping comments" color="#5b34b5" />}
+        <label className="csv">Or upload a CSV<input type="file" accept=".csv,.txt" onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; if (f.size > 1_000_000) return setNote('Choose a file under 1 MB.'); const rows = fromCsv(await f.text()); update(d => ({ ...d, text: rows.join('\n').slice(0, 60000) })); setNote(`${rows.length} comments read from ${f.name}.`); }} /></label></div>{status}</div>
+    {total > 0 && <div className="row count"><p><CountUp to={total} duration={1} /> comments in {themes.length} themes so far</p><button onClick={() => { if (confirm('Clear all themes and briefs?')) update(d => ({ ...d, themes: [], briefs: {} })); }}>Clear the board</button></div>}
+    {!text && !themes.length && <Samples items={SAMPLES} pick={i => { update(d => ({ ...d, text: SAMPLES[i].text })); log('Used a sample'); }} />}</>;
 
-  return <>
-    <Skip /><header><strong translate="no">BloodLink</strong>
-      <RubberSegment {...seg} items={['Dispatch', 'Drives', 'What changes']} value={view} onChange={(v: any) => setView(String(v))} equalSlots={false} aria-label="Sections" />
-      <span>City Care Hospital, Andheri (sample)</span></header>
-    <main id="main" tabIndex={-1}><section className="console" hidden={view !== 'Dispatch'}>
-      <ElectricBorder className="urgent" theme="light" color="#d0142f" borderRadius={22} active={!covered && view === 'Dispatch'} chaos={waiting ? 0.55 : 0.22} speed={waiting ? 1.6 : 0.7} glow={0.22} arcs={waiting ? 1 : 0} interactive={false}><aside>
-        <div className="type">{type}</div>
-        <h1 aria-label={covered ? 'Request covered' : `${units - confirmed} unit${units - confirmed > 1 ? 's' : ''} still needed`}>{covered ? 'Request covered' : <span aria-hidden="true" className="need"><Counter value={units - confirmed} fontSize={40} textColor="#b0102a" fontWeight={700} /> unit{units - confirmed > 1 ? 's' : ''} still needed</span>}</h1>
-        <div className="bags" role="img" aria-label={`${Math.min(confirmed, units)} of ${units} units confirmed`}>{Array.from({ length: units }, (_, i) =>
-          <svg key={i} viewBox="0 0 60 92" className={i < confirmed ? 'full' : ''}><path className="tube" d="M22 2v10M38 2v10" /><rect className="shell" x="5" y="12" width="50" height="70" rx="14" /><rect className="blood" x="9" y="16" width="42" height="62" rx="10" /><path className="tube" d="M30 82v8" /></svg>)}</div>
-        {confirmed > units && <p className="fine">{confirmed - units} extra donor can stand by as backup.</p>}
-        {!wave && <div className="intake"><textarea rows={2} maxLength={500} value={request} onChange={e => setRequest(e.target.value)} aria-label="Request from the ward" placeholder="Paste the ward's request, e.g. need 2 units B positive for surgery today" />
-          <button onClick={read} disabled={reading || !request.trim()}>{reading ? 'Reading…' : 'Read request'}</button></div>}
-        {note && <p className="fine" role="status">{note}</p>}
-        <label>Blood type</label><RubberSegment {...seg} items={Object.keys(CAN)} value={type} onChange={(v: any) => { setType(String(v)); }} disabled={wave > 0} aria-label="Blood type needed" />
-        {wave > 0 && !covered && <p className="fine">Blood type is locked once donors are asked. <button onClick={reset}>Cancel request</button></p>}
-        <label>Units</label><RubberSegment {...seg} items={['1', '2', '3']} value={String(units)} onChange={(v: any) => { setUnits(Number(v)); }} aria-label="Units needed" />
-        {covered ? <><p className="msg">No further donors will be asked.</p><button className="go" onClick={reset}>Start a new request</button></>
-          : <><p className="msg">“{draft?.type === type ? draft.text : template(type)}”</p>
-            <ClickSpark sparkColor="#b0102a" sparkCount={20} sparkRadius={80} sparkSize={14} ring><button className="go" disabled={waiting || !next.length} onClick={send}>{waiting ? 'Waiting for replies…' : next.length ? `Send to ${next.length} donors (wave ${wave + 1})` : 'No more donors in range'}</button></ClickSpark>
-            {!waiting && !next.length && <p className="fine">Call partner blood banks, or <button onClick={reset}>start over</button>.</p>}</>}
-      </aside></ElectricBorder>
-      <div className="map">
-        <div className="radar">
-          <div className="radar-bg" aria-hidden="true"><Radar color="#d8475e" lightMode targets={0} clutter={0} grain={0} speed={0.6} paused={!waiting || calm()} mouseInteraction={false} intro={false} scale={1} spokeCount={8} ringCount={3} /></div>
-          {covered && view === 'Dispatch' && <div className="covered-rings" aria-hidden="true"><MagicRings theme="light" color="#146c43" colorTwo="#4cc38a" ringCount={5} speed={0.8} baseRadius={0.12} radiusStep={0.09} followMouse={false} clickBurst={false} /></div>}
-          <svg className="links" viewBox="0 0 100 100" aria-hidden="true">{match.filter(d => asked[d.name]).map(d => <path key={d.name} className={asked[d.name]} pathLength={1} d={`M50 50 Q${50 + Math.cos(d.angle - 25) * Math.sqrt(d.km / 15) * 26} ${50 + Math.sin(d.angle - 25) * Math.sqrt(d.km / 15) * 26} ${50 + Math.cos(d.angle) * Math.sqrt(d.km / 15) * 45} ${50 + Math.sin(d.angle) * Math.sqrt(d.km / 15) * 45}`} />)}</svg>
-          <div className="reach" style={{ width: `${Math.sqrt(ring / 15) * 90}%`, height: `${Math.sqrt(ring / 15) * 90}%` }} />
-          {match.map(d => <span key={d.name} title={`${d.name}, ${d.type}, ${d.km} km`} className={'dot ' + (asked[d.name] || '')}
-            style={{ left: `${50 + Math.cos(d.angle) * Math.sqrt(d.km / 15) * 45}%`, top: `${50 + Math.sin(d.angle) * Math.sqrt(d.km / 15) * 45}%` }}>{asked[d.name] && <em>{d.name}</em>}</span>)}
-          <span className="hub">✚</span>
-        </div>
-        <p className="fine">{match.length} compatible, rested donors within 15 km. {wave ? `Asking within ${ring} km.` : 'No one contacted yet.'}</p>
-      </div>
-      <div className="log" aria-live="polite">
-        <h2>Replies</h2><p className="fine">Donors and replies are simulated. No messages are sent.</p>
-        {!Object.keys(asked).length && <p className="fine">Replies appear here after you send the first wave.</p>}
-        {DONORS.filter(d => asked[d.name]).sort((a, b) => Object.keys(asked).indexOf(b.name) - Object.keys(asked).indexOf(a.name)).map(d => <div className="reply" key={d.name}>
-          <StatusMark status={asked[d.name]} label={`${d.name}, ${d.type}`} strike={false} /><span>{d.km} km, {asked[d.name] === 'done' ? 'coming' : asked[d.name] === 'failed' ? 'not today' : 'asked'}</span></div>)}
-        <p className="fine">Matching is for red cells. Blood bank staff confirm medical fitness before donation.</p>
-      </div>
-    </section>
-    <section className="page" hidden={view !== 'Drives'}><h1>Where the next drive should go</h1><p>Requests against available donors over 60 days. Sample figures.</p>
-    <div className="areas">{([['Thane', 31, 10], ['Andheri', 44, 29], ['Dadar', 22, 20], ['Powai', 18, 25]] as const).map(([a, need, have]) => <div className="area" key={a}>
-      <b>{a}</b><div><div className="bar"><i style={{ width: `${need / 44 * 100}%` }} /></div><div className="bar have"><i style={{ width: `${have / 44 * 100}%` }} /></div></div>
-      <span className={'tag ' + (need > have ? 'warn' : 'ok')}>{need > have ? `Short by ${need - have}` : 'Covered'}</span></div>)}
-      <p className="muted">Upper bar: units requested. Lower bar: donors available. Thane has the largest gap.</p></div>
-    </section>
-    <section className="page" hidden={view !== 'What changes'}><About users="Users: blood bank coordinators who need donors quickly, and donors who should be asked only when they can help."
-      rows={[['Product', 'Separate donor, request and drive forms', 'Live dispatch console'], ['Stand-out', 'Broadcast alert to everyone', 'Wave dispatch that widens only when needed'], ['Matching', 'Exact type and distance', 'Compatibility and rest-period rules'], ['Privacy', 'Phone numbers listed without sign-in', 'No phone numbers stored or shown'], ['Reliability', 'Blood type menu shows code', 'Typed, tested screens']]}
-      flow={[['Web app', 'Next.js on Vercel'], ['Donors', 'Supabase Postgres'], ['Matching', 'Fixed rules, no AI decides eligibility'], ['AI help', 'Reads requests, drafts alerts, via OpenRouter'], ['Next', 'Sign-in and real SMS']]} /></section>
-    <div className="foot"><Note>Demo only, not for medical use. Request text goes to a third-party AI model, so do not include patient details.</Note></div></main>
-  </>;
+  if (!themes.length) return <><h1 className="page">{tab}</h1><Empty title="No themes yet" text="Add feedback first. Themes appear once there is something to group."><button className="primary" onClick={() => go('Feedback')}>Add feedback</button></Empty></>;
+
+  if (tab === 'Opportunity map') return <><h1 className="page">Where is the biggest win?</h1><p className="sub">Bigger circles have more comments. Pick a circle and adjust its position.</p>{status}
+    <div className="mapwrap"><div><div className="map"><span className="z a">Do first</span><span className="z b">Plan carefully</span><span className="z c">Quick extras</span><span className="z d">Leave for now</span>
+      {themes.map((t, i) => { const size = 34 + Math.min(t.quotes.length, 8) * 9, tie = themes.slice(0, i).filter(x => x.effort === t.effort && x.impact === t.impact).length; return <button key={t.name} className={'dot' + (t === cur ? ' on' : '')} aria-pressed={t === cur} title={t.name} onClick={() => setSel(i)}
+        style={{ width: size, height: size, left: `calc(${10 + (t.effort - 1) * 20}% + ${tie * 26}px)`, bottom: `calc(${10 + (t.impact - 1) * 20}% + ${tie * 14}px)` }}>{t.quotes.length} <em>{t.name}</em></button>; })}</div>
+      <div className="axis"><span>Less effort</span><span>More effort</span></div></div>
+      <div className="panel stack"><h2>{cur.name}</h2>{slider('Impact', 'impact')}{slider('Effort', 'effort')}
+        <p>Priority score <b className="big">{score(cur)}</b></p><p className="small">Comments × impact ÷ effort</p>
+        <ul>{cur.quotes.slice(0, 12).map((q, i) => <li key={i}>{q}</li>)}</ul></div></div></>;
+
+  const md = data.briefs[doc];
+  return <><h1 className="page">Roadmap</h1><p className="sub">Ordered by priority score. It updates when you change a score.</p>
+    <div className="row tools noprint"><button onClick={share}>{copied === 'link' ? 'Link copied' : 'Create share link'}</button><button onClick={() => print()}>Save as PDF</button></div>
+    {link && <p className="sub noprint">Anyone with this link sees the theme names and scores: <a href={link}>{link}</a></p>}{status}
+    <div className="lanes">{['Now', 'Next', 'Later'].map((l, k) => <section key={l}><h2>{l}</h2>{ranked.filter((_, i) => (i < 2 ? 0 : i < 4 ? 1 : 2) === k).map(t => <div className="item" key={t.name}><b>{t.name}</b><span>Score {score(t)}, from {t.quotes.length} comment{t.quotes.length > 1 ? 's' : ''}</span><q>{t.quotes[0]}</q><button disabled={!!writing} onClick={() => write(t)}>{data.briefs[t.name] ? 'Open brief' : 'Write brief'}</button></div>)}</section>)}</div>
+    {writing && <p className="spin" role="status">Writing the brief for {writing}…</p>}
+    {chosen && md && <article className="brief noprint" aria-label="Product brief"><div className="row"><button className="primary" onClick={() => copy('brief', md)}>{copied === 'brief' ? 'Copied' : 'Copy brief'}</button><button onClick={() => download('product-brief.md', md)}>Download</button><button onClick={() => copy('reqs', reqs(chosen))}>{copied === 'reqs' ? 'Copied. Paste into Planline' : 'Copy for Planline'}</button><button onClick={() => update(d => { const b = { ...d.briefs }; delete b[doc]; return { ...d, briefs: b }; })}>Discard</button><button onClick={() => setDoc('')}>Close</button></div>
+      <textarea rows={18} aria-label="Brief text" value={md} onChange={e => update(d => ({ ...d, briefs: { ...d.briefs, [doc]: e.target.value } }))} /></article>}</>;
 }

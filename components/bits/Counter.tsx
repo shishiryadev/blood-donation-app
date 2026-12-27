@@ -1,7 +1,4 @@
 'use client';
-// From React Bits (reactbits.dev), see LICENSE.md in this folder.
-// @ts-nocheck
-
 
 import {
   useEffect,

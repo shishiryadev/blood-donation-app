@@ -1,27 +1,18 @@
-# BloodLink
+# Groundswell
 
-A dispatch console that asks compatible, rested donors in widening waves until the units needed are confirmed.
+Group customer feedback into themes, score them and build a roadmap.
 
-Demo only. Not for medical use. All donors are made up, replies are simulated and no messages are sent.
-
-## The problem
-Broadcasting every request to every donor causes alert fatigue, and matching on exact type and distance misses people who could help.
-
-## What it does
-- **Reads a pasted request** into blood type, units and a draft alert. A type is filled in only when the text states it unambiguously.
-- **Matches by rules**, not AI: red cell compatibility and rest period.
-- **Sends in waves**, nearest first, and stops when the request is covered.
-- **Protects privacy.** No phone numbers are stored or shown.
+- Paste comments or upload a CSV
+- Impact and effort map with a Now / Next / Later roadmap
+- One-page product briefs, share links and PDF export
+- Google sign-in, a private workspace per person, a guided tour and an owner-only visit log
 
 ## Stack
-Next.js, Supabase Postgres, OpenRouter (server-side only), React Bits components.
+Next.js, Supabase (Google sign-in and Postgres with row level security), OpenRouter. If the model is unavailable, a simpler rule-based result is shown and labelled as such.
 
-## Run it
-```bash
-npm install
-cp .env.example .env.local   # fill in the values
-npm run dev
-```
+## Run locally
+Copy `.env.example` to `.env.local`, fill it in, then `npm install && npm run dev`.
 
-## Limits
-Open demo with no sign-in. Request text is sent to a third-party model, so do not include patient details.
+The database tables are shared by the three apps (`pf_state`, `pf_events`, `pf_shares`). Sign-in needs the Google provider enabled in Supabase.
+
+UI components in `components/bits` come from React Bits; see the licence file there.

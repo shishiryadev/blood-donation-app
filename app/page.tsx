@@ -1,4 +1,6 @@
 import Client from '../components/Client';
-import { donors } from '@/lib/donors';
-export const revalidate = 300;
-export default async function Page() { return <Client donors={await donors()} />; }
+export const dynamic = 'force-dynamic';
+export default function Page() {
+  // both values are meant for browsers; database rules decide what each signed-in person can reach
+  return <Client url={process.env.SUPABASE_URL} dbKey={process.env.SUPABASE_PUBLISHABLE_KEY} />;
+}
