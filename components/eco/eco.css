@@ -44,3 +44,6 @@ dialog{border:0;border-radius:var(--rl);padding:0;width:min(620px,calc(100vw - 2
 .chain{display:flex;flex-direction:column;list-style:none}.chain li>b{display:block;font-family:var(--h)}.chain li{position:relative;padding:0 0 20px 28px}.chain li::before{content:'';position:absolute;left:4px;top:5px;width:11px;height:11px;border-radius:50%;background:var(--c)}.chain li::after{content:'';position:absolute;left:9px;top:19px;bottom:0;width:1.5px;background:var(--line)}.chain li:last-child::after{display:none}
 @media(max-width:760px){.bar{gap:10px}.bar>nav{order:3;flex-basis:100%}.brand{flex:1}.topline>aside{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.brand{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;align-content:center;align-items:center}.brand img{grid-row:span 2}
+.gate .logo{display:flex;align-items:center;gap:12px}
