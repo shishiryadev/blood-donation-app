@@ -64,7 +64,7 @@ export function Shell({ app, theme, promise, nav, view, go, tour, state, update,
   return <div className={'app ' + theme}>
     <a className="skip" href="#main">Skip to content</a>
     <div className="topline"><Switcher current={app} /><div className="me"><span>{cloud.email}</span><button onClick={cloud.signOut}>Sign out</button><button onClick={cloud.wipe}>Delete my data</button></div></div>
-    <header className="bar"><div className="brand"><b>{app}</b><span>{promise}</span></div>
+    <header className="bar"><div className="brand"><img src="/logo.svg" alt="" width={40} height={40} /><b>{app}</b><span>{promise}</span></div>
       <nav aria-label={app + ' sections'}>{tabs.map(([k, label]) => <a key={k} href={'#' + k} aria-current={view === k ? 'page' : undefined}>{label}</a>)}</nav>
       <div className="row tight">
         {hasDemo(state) ? <button onClick={() => { update(clearDemo); toast('Sample data removed. Your own data is kept.'); }}>Remove sample data</button> : blank ? <button onClick={() => { update(loadDemo); cloud.log('Loaded the sample workspace'); toast('Sample workspace loaded. It is fictional.'); }}>Load sample workspace</button> : null}

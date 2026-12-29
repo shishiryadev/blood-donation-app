@@ -39,7 +39,7 @@ export function Gate({ url, dbKey, intro, children }: { url: string; dbKey: stri
   if (!session) return <div className={'app ' + intro.theme}><main className="gate">
     {!calm() && <div className="sky" aria-hidden="true"><SoftAurora lightMode color1={intro.aurora} color2={intro.color} speed={0.35} brightness={1} enableMouseInteraction={false} /></div>}
     <div className="gatein">
-      <strong className="logo">{intro.app}</strong>
+      <strong className="logo"><img src="/logo.svg" alt="" width={48} height={48} />{intro.app}</strong>
       <h1>{intro.promise}</h1>
       <ol>{intro.steps.map(x => <li key={x}>{x}</li>)}</ol>
       <ClickSpark sparkColor={intro.color} sparkCount={14} sparkRadius={44}><button className="primary google" onClick={signIn}>Continue with Google</button></ClickSpark>
